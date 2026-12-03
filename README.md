@@ -56,6 +56,9 @@ npm run dev
 ### Key Fallback
 The backend keeps each provider key paired with its own model. If `GROQ_API_KEYS` (or legacy `GROQ_API_KEY`) is configured, Groq providers are tried first using `GROQ_MODEL`; Gemini keys from `LLM_API_KEYS` follow using `LLM_MODEL`. A key is never sent to another provider. If a provider returns an invalid-key, 429/quota, or 5xx error, the system tries the next configured credential. Rejected Groq credentials are skipped for later requests until restart or reconfiguration. `fallback_attempts` reports how many attempts failed before success. Health reports the total configured credential count and requires at least two.
 
+### Image and video creation
+The composer can create 1K images with Gemini 3.1 Flash Image and six-second, 720p clips with Gemini Omni Flash 1.2 through the Gemini Interactions API. These features use the Gemini keys from `LLM_API_KEYS`; Groq keys are never sent to Google. Media creation is limited per IP and globally each day (defaults: three per IP and eight across the service), plus a two-request-per-minute burst limit and two simultaneous provider calls per backend process. Video generation requires Gemini API paid-tier access and incurs provider usage charges. Output files are written to `MEDIA_DIR` (default `/data/media`) and are removed when their conversation is cleared. Configure persistent storage at that path if generated media must survive deploys; the current free Render service uses ephemeral storage.
+
 This is implemented manually (not using LiteLLM's Router) to give precise control over which key succeeded and to properly report `key_id` and `fallback_attempts` in the response metadata. The service health check requires at least two configured keys.
 
 ### Caching

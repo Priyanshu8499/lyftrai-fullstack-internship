@@ -43,6 +43,29 @@ class ChatRequest(BaseModel):
         return v
 
 
+class MediaRequest(BaseModel):
+    session_id: str
+    prompt: str
+    aspect_ratio: Literal["1:1", "16:9", "9:16"] = "1:1"
+
+    @field_validator("session_id")
+    @classmethod
+    def validate_session_id(cls, v: str) -> str:
+        v = v.strip()
+        if not re.fullmatch(r"s-[0-9a-f]{64}", v):
+            raise ValueError("session_id must be a 256-bit Jimmy session token")
+        return v
+
+    @field_validator("prompt")
+    @classmethod
+    def validate_prompt(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("prompt must not be empty")
+        if len(v) > 1800:
+            raise ValueError("prompt must not exceed 1800 characters")
+        return v
+
 # ---------------------------------------------------------------------------
 # Response models
 # ---------------------------------------------------------------------------
@@ -62,6 +85,14 @@ class ChatResponse(BaseModel):
     session_id: str
     reply: str
     metadata: ChatMetadata
+
+
+class MediaResponse(BaseModel):
+    session_id: str
+    reply: str
+    media_url: str
+    media_type: Literal["image", "video"]
+    media_mime_type: str
 
 
 class HealthResponse(BaseModel):

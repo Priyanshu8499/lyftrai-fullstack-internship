@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Clapperboard, ImagePlus } from "lucide-react";
 
-export default function MessageInput({ onSend, isLoading }) {
+export default function MessageInput({ onSend, onGenerateMedia, isLoading }) {
   const [value, setValue] = useState("");
   const textarea = useRef(null);
   const handleSend = useCallback(() => {
@@ -27,6 +27,18 @@ export default function MessageInput({ onSend, isLoading }) {
     }
   };
 
+  const handleGenerate = (type) => {
+    const prompt = value.trim();
+    if (!prompt || isLoading) return;
+    if (
+      type === "video" &&
+      !window.confirm("Video creation uses paid provider capacity and may take a minute or two. Continue?")
+    ) return;
+    setValue("");
+    if (textarea.current) textarea.current.style.height = "auto";
+    onGenerateMedia?.(prompt, type);
+  };
+
   return (
     <div className="composer-box">
       <textarea
@@ -43,10 +55,27 @@ export default function MessageInput({ onSend, isLoading }) {
         maxLength={4000}
       />
       <div className="composer-controls">
-        <span className="input-hint">
-          {value.length > 3600 ? `${value.length}/4000 · ` : ""}Shift + Enter
-          for a new line
-        </span>
+        <div className="composer-left-tools">
+          <button
+            type="button"
+            className="media-tool"
+            onClick={() => handleGenerate("image")}
+            disabled={isLoading || !value.trim()}
+            aria-label="Create image from prompt"
+            title="Create image"
+          ><ImagePlus size={17} /> <span>Image</span></button>
+          <button
+            type="button"
+            className="media-tool"
+            onClick={() => handleGenerate("video")}
+            disabled={isLoading || !value.trim()}
+            aria-label="Create video from prompt"
+            title="Create video"
+          ><Clapperboard size={16} /> <span>Video</span></button>
+          <span className="input-hint">
+            {value.length > 3600 ? `${value.length}/4000 · ` : ""}Shift + Enter for a new line
+          </span>
+        </div>
         <button
           data-testid="send-button"
           className="send-button"

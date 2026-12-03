@@ -1,10 +1,18 @@
 import { lazy, memo, Suspense, useState } from "react";
 import { Check, Copy, Sparkles } from "lucide-react";
+import { getMediaAssetUrl } from "../utils/api";
 
 const MarkdownContent = lazy(() => import("./MarkdownContent"));
 
 function MessageBubble({ message }) {
   const { role, content } = message;
+  const media = message.metadata?.media_url
+    ? {
+        url: getMediaAssetUrl(message.metadata.media_url),
+        type: message.metadata.media_type,
+        mimeType: message.metadata.media_mime_type,
+      }
+    : null;
   const [copied, setCopied] = useState(false);
 
   if (role === "user")
@@ -42,6 +50,15 @@ function MessageBubble({ message }) {
             <MarkdownContent content={content} />
           </Suspense>
         </div>
+        {media?.type === "image" && (
+          <img className="generated-media" src={media.url} alt="Image created by Jimmy" loading="lazy" />
+        )}
+        {media?.type === "video" && (
+          <video className="generated-media generated-video" controls preload="metadata" aria-label="Video created by Jimmy">
+            <source src={media.url} type={media.mimeType} />
+            Your browser does not support video playback.
+          </video>
+        )}
         <div className="message-tools">
           <button onClick={copyResponse} aria-label="Copy response">
             {copied ? <Check size={14} /> : <Copy size={14} />}

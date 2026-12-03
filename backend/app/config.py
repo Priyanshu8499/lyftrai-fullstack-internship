@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "groq/openai/gpt-oss-20b"
 
+    # Gemini Interactions API media models (can use the existing Gemini keys).
+    gemini_image_model: str = "gemini-3.1-flash-image"
+    gemini_video_model: str = "gemini-omni-1.2-flash"
+    media_dir: str = "/data/media"
+    media_daily_limit: int = 8
+    media_per_ip_daily_limit: int = 3
+
     @property
     def key_pool(self) -> List[tuple[str, str]]:
         """Return [(key_id, api_key), ...] from LLM_API_KEYS env var."""

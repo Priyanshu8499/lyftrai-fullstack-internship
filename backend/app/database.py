@@ -25,6 +25,23 @@ CREATE_SESSION_INDEX = """
 CREATE INDEX IF NOT EXISTS idx_session_id ON messages(session_id);
 """
 
+CREATE_MEDIA_TABLE = """
+CREATE TABLE IF NOT EXISTS media_assets (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_session_id ON media_assets(session_id);
+CREATE TABLE IF NOT EXISTS media_daily_usage (
+  usage_date TEXT NOT NULL,
+  client_hash TEXT NOT NULL,
+  generated_count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (usage_date, client_hash)
+);
+"""
+
 
 def _db_path() -> str:
     settings = get_settings()
@@ -48,7 +65,67 @@ async def init_db() -> None:
     async with aiosqlite.connect(_db_path()) as db:
         await db.execute(CREATE_MESSAGES_TABLE)
         await db.execute(CREATE_SESSION_INDEX)
+        await db.executescript(CREATE_MEDIA_TABLE)
         await db.commit()
+
+
+async def save_media_asset(asset_id: str, session_id: str, file_name: str, mime_type: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute(
+            "INSERT INTO media_assets (id, session_id, file_name, mime_type, created_at) VALUES (?, ?, ?, ?, ?)",
+            (asset_id, session_id, file_name, mime_type, now),
+        )
+        await db.commit()
+
+
+async def get_media_asset(asset_id: str) -> Optional[Dict[str, str]]:
+    async with aiosqlite.connect(_db_path()) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT file_name, mime_type FROM media_assets WHERE id = ?", (asset_id,)
+        )
+        async with cursor:
+            row = await cursor.fetchone()
+    return dict(row) if row else None
+
+
+async def remove_media_asset(asset_id: str) -> None:
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("DELETE FROM media_assets WHERE id = ?", (asset_id,))
+        await db.commit()
+
+
+async def reserve_media_generation(client_hash: str, daily_limit: int, ip_daily_limit: int) -> bool:
+    """Atomically reserve one daily media generation for an IP and the service."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    async with aiosqlite.connect(_db_path()) as db:
+        await db.execute("BEGIN IMMEDIATE")
+        cursor = await db.execute(
+            "SELECT generated_count FROM media_daily_usage WHERE usage_date = ? AND client_hash = ?",
+            (today, client_hash),
+        )
+        async with cursor:
+            client_row = await cursor.fetchone()
+        cursor = await db.execute(
+            "SELECT generated_count FROM media_daily_usage WHERE usage_date = ? AND client_hash = 'global'",
+            (today,),
+        )
+        async with cursor:
+            global_row = await cursor.fetchone()
+        if (client_row and client_row[0] >= ip_daily_limit) or (
+            global_row and global_row[0] >= daily_limit
+        ):
+            await db.rollback()
+            return False
+        for key in (client_hash, "global"):
+            await db.execute(
+                "INSERT INTO media_daily_usage (usage_date, client_hash, generated_count) VALUES (?, ?, 1) "
+                "ON CONFLICT(usage_date, client_hash) DO UPDATE SET generated_count = generated_count + 1",
+                (today, key),
+            )
+        await db.commit()
+    return True
 
 
 def _message_from_row(row: aiosqlite.Row) -> Dict[str, Any]:
@@ -120,6 +197,18 @@ async def delete_session_messages(session_id: str) -> bool:
         ) as cursor:
             deleted = cursor.rowcount > 0
         await db.commit()
+        cursor = await db.execute(
+            "SELECT file_name FROM media_assets WHERE session_id = ?", (session_id,)
+        )
+        async with cursor:
+            media_files = [row[0] for row in await cursor.fetchall()]
+        await db.execute("DELETE FROM media_assets WHERE session_id = ?", (session_id,))
+        await db.commit()
+    for file_name in media_files:
+        try:
+            os.remove(os.path.join(get_settings().media_dir, file_name))
+        except OSError:
+            pass
     return deleted
 
 

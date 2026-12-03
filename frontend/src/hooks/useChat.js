@@ -1,11 +1,12 @@
 import { useState, useCallback } from "react";
-import { sendChatMessage } from "../utils/api";
+import { sendChatMessage, sendMediaGeneration } from "../utils/api";
 
 export function useChat(sessionId, initialPrompt = "") {
   const [messageState, setMessageState] = useState({ sessionId, messages: [] });
   const messages =
     messageState.sessionId === sessionId ? messageState.messages : [];
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingLabel, setLoadingLabel] = useState("Jimmy is thinking");
   const [systemPrompt, setSystemPrompt] = useState(initialPrompt);
 
   const addMessage = useCallback(
@@ -34,6 +35,7 @@ export function useChat(sessionId, initialPrompt = "") {
       // Add user message immediately
       addMessage({ role: "user", content: text });
       setIsLoading(true);
+      setLoadingLabel("Jimmy is thinking");
 
       try {
         const data = await sendChatMessage({
@@ -79,12 +81,55 @@ export function useChat(sessionId, initialPrompt = "") {
     [isLoading, systemPrompt, addMessage, sessionId],
   );
 
+  const sendMedia = useCallback(
+    async (prompt, mediaType) => {
+      if (!prompt.trim() || isLoading) return;
+      const task = mediaType === "video" ? "video" : "image";
+      addMessage({ role: "user", content: prompt.trim() });
+      setLoadingLabel(`Jimmy is creating your ${task}`);
+      setIsLoading(true);
+      try {
+        const result = await sendMediaGeneration({
+          session_id: sessionId,
+          prompt: prompt.trim(),
+          media_type: task,
+          aspect_ratio: task === "video" ? "16:9" : "1:1",
+        });
+        addMessage({
+          role: "assistant",
+          content: result.reply,
+          metadata: {
+            media_url: result.media_url,
+            media_type: result.media_type,
+            media_mime_type: result.media_mime_type,
+          },
+        });
+      } catch (err) {
+        const errorText =
+          err.message === "NETWORK_ERROR"
+            ? "Could not reach Jimmy. Check your connection and try again."
+            : err.message === "RATE_LIMITED"
+              ? "Media generation is busy. Please wait a minute and try again."
+              : err.message === "AI_TIMEOUT"
+                ? "Media generation took too long. Please try again."
+                : err.detail || "Jimmy could not create that media. Try another prompt.";
+        addMessage({ role: "system", content: errorText });
+      } finally {
+        setIsLoading(false);
+        setLoadingLabel("Jimmy is thinking");
+      }
+    },
+    [isLoading, addMessage, sessionId],
+  );
+
   return {
     messages,
     isLoading,
     systemPrompt,
     setSystemPrompt,
     sendMessage,
+    sendMedia,
+    loadingLabel,
     replaceMessages,
   };
 }

@@ -3,8 +3,6 @@ import {
   Menu,
   MessageSquarePlus,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Search,
   Settings2,
@@ -64,7 +62,6 @@ export default function App() {
     () => localStorage.getItem(THEME_KEY) || "light",
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
   const [search, setSearch] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -79,6 +76,8 @@ export default function App() {
     systemPrompt,
     setSystemPrompt,
     sendMessage,
+    sendMedia,
+    loadingLabel,
     replaceMessages,
   } = useChat(activeId, localStorage.getItem(PROMPT_KEY) || "");
 
@@ -222,8 +221,8 @@ export default function App() {
   };
 
   return (
-    <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
-      <aside className={`sidebar ${sidebarOpen ? "sidebar--open" : ""}`}>
+    <div className="app-shell">
+      <aside className={`sidebar sidebar-drawer ${sidebarOpen ? "sidebar--open" : ""}`}>
         <div className="brand-row">
           <a
             className="brand"
@@ -234,22 +233,12 @@ export default function App() {
             <span className="brand-mark">
               <Zap size={17} fill="currentColor" strokeWidth={1.5} />
             </span>
-            {!collapsed && (
-              <span className="brand-name">
-                jimmy<span className="brand-dot">.</span>
-              </span>
-            )}
+            <span className="brand-name">
+              jimmy<span className="brand-dot">.</span>
+            </span>
           </a>
-          <IconButton
-            label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="sidebar-toggle"
-            onClick={() => setCollapsed(!collapsed)}
-          >
-            {collapsed ? (
-              <PanelLeftOpen size={18} />
-            ) : (
-              <PanelLeftClose size={18} />
-            )}
+          <IconButton label="Close menu" onClick={() => setSidebarOpen(false)}>
+            <X size={19} />
           </IconButton>
         </div>
 
@@ -262,17 +251,11 @@ export default function App() {
           <span className="new-chat-icon">
             <Plus size={18} />
           </span>
-          {!collapsed && (
-            <>
-              <span>New chat</span>
-              <kbd>⌘ K</kbd>
-            </>
-          )}
+          <span>New chat</span>
+          <kbd>⌘ K</kbd>
         </button>
 
-        {!collapsed && (
-          <>
-            <div className="sidebar-section-head">
+        <div className="sidebar-section-head">
               <span>Your chats</span>
               <span className="history-count">{history.length}</span>
             </div>
@@ -330,17 +313,18 @@ export default function App() {
                 </div>
               )}
             </div>
-          </>
-        )}
 
         <div className="sidebar-bottom">
           <button
             className="sidebar-action"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSidebarOpen(false);
+              setSettingsOpen(true);
+            }}
             title="Settings"
           >
             <Settings2 size={18} />
-            {!collapsed && <span>Settings</span>}
+            <span>Settings</span>
           </button>
           <button
             className="profile-row"
@@ -348,24 +332,16 @@ export default function App() {
             title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
           >
             <span className="avatar">J</span>
-            {!collapsed && (
-              <>
-                <span className="profile-name">Jimmy</span>
-                <span className="theme-toggle">
-                  {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
-                </span>
-              </>
-            )}
+            <span className="profile-name">Jimmy</span>
+            <span className="theme-toggle">
+              {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
+            </span>
           </button>
         </div>
       </aside>
 
       {sidebarOpen && (
-        <button
-          className="mobile-scrim"
-          aria-label="Close menu"
-          onClick={() => setSidebarOpen(false)}
-        />
+        <button className="mobile-scrim" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />
       )}
 
       <main className="main-panel">
@@ -381,13 +357,21 @@ export default function App() {
             <Sparkles size={15} /> Jimmy
           </div>
           <div className="topbar-right">
-            <span className="model-note">Thoughtful AI, made simple</span>
+            <IconButton
+              label="New chat"
+              className="top-new-chat"
+              onClick={newChat}
+              disabled={isLoading || historyLoading || olderLoading}
+            >
+              <Plus size={19} />
+            </IconButton>
           </div>
         </header>
 
         <ChatWindow
           messages={messages}
           isLoading={isLoading || historyLoading}
+          loadingLabel={loadingLabel}
           onSuggestion={sendMessage}
           onLoadEarlier={loadEarlier}
           hasEarlier={Boolean(historyCursor)}
@@ -397,6 +381,7 @@ export default function App() {
         <footer className="composer-area">
           <MessageInput
             onSend={sendMessage}
+            onGenerateMedia={sendMedia}
             isLoading={isLoading || historyLoading || olderLoading}
           />
           <p className="composer-note">

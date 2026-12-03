@@ -2,18 +2,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import re
+import secrets
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 from re import fullmatch
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import get_settings
-from app.database import check_db, delete_session_messages, get_session_message_page, get_session_messages, init_db, save_messages
+from app.database import check_db, delete_session_messages, get_media_asset, get_session_message_page, get_session_messages, init_db, remove_media_asset, reserve_media_generation, save_media_asset, save_messages
 from app.llm import (
     AllProvidersUnavailable,
     call_with_fallback,
@@ -26,8 +30,11 @@ from app.models import (
     ChatResponse,
     HealthResponse,
     MessageItem,
+    MediaRequest,
+    MediaResponse,
     SessionMessagesResponse,
 )
+from app.media import MediaGenerationError, generate_image, generate_video
 
 # ---------------------------------------------------------------------------
 # App setup
@@ -59,8 +66,10 @@ app.add_middleware(
 )
 
 _request_times = defaultdict(deque)
+_media_request_times = defaultdict(deque)
 _rate_window_seconds = 60
 _rate_limit = 20
+_media_rate_limit = 2
 _max_request_bytes = 16 * 1024
 
 
@@ -77,7 +86,7 @@ def add_security_headers(response: Response) -> Response:
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
     """Add baseline browser protections and bound public chat traffic."""
-    if request.url.path == "/chat" and request.method == "POST":
+    if request.method == "POST" and request.url.path in {"/chat", "/media/image", "/media/video"}:
         try:
             if int(request.headers.get("content-length", "0")) > _max_request_bytes:
                 return add_security_headers(JSONResponse(status_code=413, content={"detail": "request too large"}))
@@ -96,6 +105,18 @@ async def protect_api(request: Request, call_next):
                 content={"detail": "too many chat requests; try again shortly"},
             ))
         attempts.append(now)
+
+        if request.url.path.startswith("/media/"):
+            media_attempts = _media_request_times[client_ip]
+            while media_attempts and now - media_attempts[0] >= _rate_window_seconds:
+                media_attempts.popleft()
+            if len(media_attempts) >= _media_rate_limit:
+                return add_security_headers(JSONResponse(
+                    status_code=429,
+                    headers={"Retry-After": str(_rate_window_seconds)},
+                    content={"detail": "media generation is limited; please try again shortly"},
+                ))
+            media_attempts.append(now)
 
     return add_security_headers(await call_next(request))
 
@@ -207,7 +228,6 @@ async def chat(
         assistant_content=reply_text,
         assistant_metadata=assistant_meta,
     )
-
     return ChatResponse(
         session_id=body.session_id,
         reply=reply_text,
@@ -222,6 +242,94 @@ async def chat(
         },
     )
 
+
+async def _generate_and_save_media(body: MediaRequest, media_type: str, client_ip: str) -> MediaResponse:
+    settings = get_settings()
+    client_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    allowed = await reserve_media_generation(
+        client_hash,
+        daily_limit=settings.media_daily_limit,
+        ip_daily_limit=settings.media_per_ip_daily_limit,
+    )
+    if not allowed:
+        raise HTTPException(status_code=429, detail="Jimmy has reached its daily media limit. Please try again tomorrow.")
+    generator = generate_image if media_type == "image" else generate_video
+    try:
+        data, mime_type = await generator(body.prompt, body.aspect_ratio)
+    except MediaGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="Media generation took too long. Please try again.") from exc
+
+    allowed_types = {"image/png": ".png", "image/jpeg": ".jpg", "video/mp4": ".mp4"}
+    extension = allowed_types.get(mime_type)
+    if extension is None or (media_type == "video") != (mime_type == "video/mp4"):
+        raise HTTPException(status_code=502, detail="The provider returned an unsupported media format.")
+
+    asset_id = secrets.token_urlsafe(32)
+    file_name = f"{asset_id}{extension}"
+    media_dir = Path(settings.media_dir)
+    file_path = media_dir / file_name
+    try:
+        await asyncio.to_thread(media_dir.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(file_path.write_bytes, data)
+        await save_media_asset(asset_id, body.session_id, file_name, mime_type)
+        reply = "Image created." if media_type == "image" else "Video created."
+        await save_messages(
+            session_id=body.session_id,
+            user_content=body.prompt,
+            assistant_content=reply,
+            assistant_metadata={
+                "media_url": f"/media/{asset_id}",
+                "media_type": media_type,
+                "media_mime_type": mime_type,
+            },
+        )
+    except Exception as exc:
+        try:
+            await asyncio.to_thread(file_path.unlink, missing_ok=True)
+            await remove_media_asset(asset_id)
+        except Exception:
+            pass
+        raise HTTPException(status_code=503, detail="Jimmy could not store this media file.") from exc
+    return MediaResponse(
+        session_id=body.session_id,
+        reply=reply,
+        media_url=f"/media/{asset_id}",
+        media_type=media_type,
+        media_mime_type=mime_type,
+    )
+
+
+@app.post("/media/image", response_model=MediaResponse)
+async def create_image(body: MediaRequest, request: Request) -> MediaResponse:
+    validate_session_token(body.session_id)
+    client_ip = request.client.host if request.client else "unknown"
+    return await _generate_and_save_media(body, "image", client_ip)
+
+
+@app.post("/media/video", response_model=MediaResponse)
+async def create_video(body: MediaRequest, request: Request) -> MediaResponse:
+    validate_session_token(body.session_id)
+    client_ip = request.client.host if request.client else "unknown"
+    return await _generate_and_save_media(body, "video", client_ip)
+
+
+@app.get("/media/{asset_id}")
+async def get_media(asset_id: str) -> Response:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", asset_id):
+        raise HTTPException(status_code=404, detail="media not found")
+    asset = await get_media_asset(asset_id)
+    if not asset:
+        raise HTTPException(status_code=404, detail="media not found")
+    file_path = Path(get_settings().media_dir) / asset["file_name"]
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="media not found")
+    return FileResponse(
+        file_path,
+        media_type=asset["mime_type"],
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 @app.get("/sessions/{session_id}/messages", response_model=SessionMessagesResponse)
 async def get_session(

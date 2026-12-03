@@ -20,6 +20,7 @@ def use_temp_db(tmp_path, monkeypatch):
     """Point the app at a fresh temp database for every test."""
     db_file = tmp_path / "test.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))
     monkeypatch.setenv("LLM_API_KEYS", "fake_key_1,fake_key_2")
     monkeypatch.setenv("GROQ_API_KEY", " ")
     monkeypatch.setenv("ENABLE_FAILURE_SIMULATION", "true")
@@ -28,6 +29,8 @@ def use_temp_db(tmp_path, monkeypatch):
     get_settings.cache_clear()
     from app.main import _request_times
     _request_times.clear()
+    from app.main import _media_request_times
+    _media_request_times.clear()
 
 
 @pytest_asyncio.fixture
@@ -262,3 +265,52 @@ async def test_delete_session_404_unknown(client):
     response = await client.delete("/sessions/s-ebb7f95aef63176c698eedc738814e30f28a50dcfa23b3e83e917ceee670ad96")
     assert response.status_code == 404
     assert response.json()["detail"] == "session not found"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "mime_type", "payload"),
+    [
+        ("image", "image/png", b"fake-png-data"),
+        ("video", "video/mp4", b"fake-mp4-data"),
+    ],
+)
+async def test_generate_media_saves_and_serves_asset(client, kind, mime_type, payload):
+    generator = f"app.main.generate_{kind}"
+    with patch(generator, new_callable=AsyncMock, return_value=(payload, mime_type)):
+        response = await client.post(
+            f"/media/{kind}",
+            json={
+                "session_id": TEST_SESSION,
+                "prompt": "A friendly landscape for a travel journal",
+                "aspect_ratio": "16:9",
+            },
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["media_type"] == kind
+    assert data["media_mime_type"] == mime_type
+    media = await client.get(data["media_url"])
+    assert media.status_code == 200
+    assert media.headers["content-type"].startswith(mime_type)
+    assert media.content == payload
+
+    history = await client.get(f"/sessions/{TEST_SESSION}/messages")
+    assert history.status_code == 200
+    assert history.json()["messages"][-1]["metadata"]["media_url"] == data["media_url"]
+
+    deleted = await client.delete(f"/sessions/{TEST_SESSION}")
+    assert deleted.status_code == 204
+    missing_media = await client.get(data["media_url"])
+    assert missing_media.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_daily_media_quota_is_shared_and_limited_per_ip(client):
+    from app.database import reserve_media_generation
+
+    assert await reserve_media_generation("first-client", daily_limit=2, ip_daily_limit=1)
+    assert not await reserve_media_generation("first-client", daily_limit=2, ip_daily_limit=1)
+    assert await reserve_media_generation("second-client", daily_limit=2, ip_daily_limit=1)
+    assert not await reserve_media_generation("third-client", daily_limit=2, ip_daily_limit=1)

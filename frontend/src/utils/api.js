@@ -56,6 +56,47 @@ export async function sendChatMessage({ session_id, message, system_prompt }) {
   throw error;
 }
 
+export async function sendMediaGeneration({ session_id, prompt, media_type, aspect_ratio }) {
+  if (!isValidSessionId(session_id)) throw new Error("INVALID_SESSION");
+  let response;
+  try {
+    response = await fetch(`${API_URL}/media/${media_type}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id, prompt, aspect_ratio }),
+    });
+  } catch {
+    throw new Error("NETWORK_ERROR");
+  }
+  if (response.ok) return await response.json();
+
+  let detail = "";
+  try {
+    detail = String((await response.json()).detail || "");
+  } catch {
+    /* Use the stable status mapping below. */
+  }
+  if (response.status === 422) {
+    const error = new Error("VALIDATION_ERROR");
+    error.detail = detail;
+    throw error;
+  }
+  if (response.status === 429) throw new Error("RATE_LIMITED");
+  if (response.status === 504) throw new Error("AI_TIMEOUT");
+  if (response.status === 503) {
+    const error = new Error("SERVICE_UNAVAILABLE");
+    error.detail = detail;
+    throw error;
+  }
+  const error = new Error(`HTTP_ERROR_${response.status}`);
+  error.detail = detail;
+  throw error;
+}
+
+export function getMediaAssetUrl(path) {
+  return `${API_URL}${path}`;
+}
+
 async function requestSession(sessionId, suffix = "", method = "GET") {
   if (!isValidSessionId(sessionId)) throw new Error("SESSION_NOT_FOUND");
   let response;

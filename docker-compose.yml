@@ -15,6 +15,11 @@ services:
       - LLM_MODEL=${LLM_MODEL:-gemini/gemini-2.0-flash}
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - GROQ_MODEL=${GROQ_MODEL:-groq/openai/gpt-oss-20b}
+      - GEMINI_IMAGE_MODEL=${GEMINI_IMAGE_MODEL:-gemini-3.1-flash-image}
+      - GEMINI_VIDEO_MODEL=${GEMINI_VIDEO_MODEL:-gemini-omni-1.2-flash}
+      - MEDIA_DIR=${MEDIA_DIR:-/data/media}
+      - MEDIA_DAILY_LIMIT=${MEDIA_DAILY_LIMIT:-8}
+      - MEDIA_PER_IP_DAILY_LIMIT=${MEDIA_PER_IP_DAILY_LIMIT:-3}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - ENABLE_FAILURE_SIMULATION=${ENABLE_FAILURE_SIMULATION:-true}
       - DEFAULT_SYSTEM_PROMPT=${DEFAULT_SYSTEM_PROMPT:-You are a helpful assistant.}

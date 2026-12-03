@@ -34,6 +34,7 @@ const suggestions = [
 export default function ChatWindow({
   messages,
   isLoading,
+  loadingLabel = "Jimmy is thinking",
   onSuggestion,
   onLoadEarlier,
   hasEarlier,
@@ -123,12 +124,13 @@ export default function ChatWindow({
                 <div className="assistant-name">Jimmy</div>
                 <div
                   className="typing-indicator"
-                  aria-label="Jimmy is thinking"
+                  aria-label={loadingLabel}
                 >
                   <span />
                   <span />
                   <span />
                 </div>
+                <span className="loading-label">{loadingLabel}</span>
               </div>
             </article>
           )}
