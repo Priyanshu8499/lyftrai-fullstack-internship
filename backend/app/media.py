@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import re
 from typing import Any, Dict, Tuple
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 
@@ -25,8 +27,10 @@ class MediaGenerationError(Exception):
         super().__init__(message)
 
 
-def _media_from_interaction(payload: Dict[str, Any], target: str) -> Tuple[bytes, str]:
-    """Extract a generated image/video payload from Interactions REST output."""
+async def _media_from_interaction(
+    payload: Dict[str, Any], target: str, client: httpx.AsyncClient, api_key: str
+) -> Tuple[bytes, str]:
+    """Extract generated media, including videos returned through the Files API."""
     for step in payload.get("steps", []):
         if step.get("type") != "model_output":
             continue
@@ -38,6 +42,34 @@ def _media_from_interaction(payload: Dict[str, Any], target: str) -> Tuple[bytes
                 except (binascii.Error, ValueError, TypeError) as exc:
                     raise MediaGenerationError("The media provider returned an invalid file.") from exc
                 mime_type = item.get("mime_type") or ("image/png" if target == "image" else "video/mp4")
+                return data, mime_type
+            if item.get("type") == target and item.get("uri"):
+                uri = item["uri"]
+                parsed = urlparse(uri)
+                if (
+                    parsed.scheme != "https"
+                    or parsed.hostname != "generativelanguage.googleapis.com"
+                    or parsed.username
+                    or parsed.password
+                    or not re.fullmatch(r"/v1beta/files/[A-Za-z0-9_-]+(?::download)?", parsed.path)
+                    or any(key != "alt" or values != ["media"] for key, values in parse_qs(parsed.query).items())
+                ):
+                    raise MediaGenerationError("The media provider returned an invalid download link.")
+                download_url = uri
+                if not parsed.path.endswith(":download"):
+                    download_url = f"{uri.rstrip('/').split('?')[0]}:download?alt=media"
+                try:
+                    download = await client.get(
+                        download_url,
+                        headers={"x-goog-api-key": api_key},
+                    )
+                except httpx.HTTPError as exc:
+                    raise MediaGenerationError("Jimmy could not download the generated media.") from exc
+                if not download.is_success:
+                    raise MediaGenerationError("Jimmy could not download the generated media.")
+                data = download.content
+                mime_type = item.get("mime_type") or download.headers.get("content-type", "").split(";")[0]
+                mime_type = mime_type or ("image/png" if target == "image" else "video/mp4")
                 return data, mime_type
     raise MediaGenerationError(
         "The provider did not return a media file. Try a different prompt.", 422
@@ -90,7 +122,9 @@ async def _request_interaction(
                         payload = response.json()
                     except ValueError as exc:
                         raise MediaGenerationError("The media provider returned an invalid response.") from exc
-                    data, mime_type = _media_from_interaction(payload, output_type)
+                    data, mime_type = await _media_from_interaction(
+                        payload, output_type, client, api_key
+                    )
                     byte_limit = _MAX_IMAGE_BYTES if output_type == "image" else _MAX_VIDEO_BYTES
                     if len(data) > byte_limit:
                         raise MediaGenerationError("The generated file is too large to attach.", 413)
