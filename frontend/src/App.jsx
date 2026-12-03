@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Menu,
   MessageSquarePlus,
@@ -63,6 +63,7 @@ export default function App() {
   );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const historyListRef = useRef(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [clearTarget, setClearTarget] = useState(null);
@@ -91,6 +92,9 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
   }, [history]);
+  useEffect(() => {
+    if (historyListRef.current) historyListRef.current.scrollTop = 0;
+  }, [search]);
 
   useEffect(() => {
     const firstUser = messages.find((item) => item.role === "user");
@@ -279,7 +283,7 @@ export default function App() {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            <div className="history-list">
+            <div className="history-list" ref={historyListRef}>
               {filteredHistory.map((item) => (
                 <div
                   key={item.id}
