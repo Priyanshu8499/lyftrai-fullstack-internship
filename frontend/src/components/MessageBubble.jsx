@@ -4,7 +4,7 @@ import { getMediaAssetUrl } from "../utils/api";
 
 const MarkdownContent = lazy(() => import("./MarkdownContent"));
 
-function MessageBubble({ message }) {
+function MessageBubble({ message, anchorRef }) {
   const { role, content } = message;
   const media = message.metadata?.media_url
     ? {
@@ -17,7 +17,7 @@ function MessageBubble({ message }) {
 
   if (role === "user")
     return (
-      <div className="message-row message-row--user">
+      <div className="message-row message-row--user" ref={anchorRef}>
         <div className="user-message">{content}</div>
       </div>
     );

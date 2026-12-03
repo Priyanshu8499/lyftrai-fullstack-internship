@@ -41,9 +41,10 @@ export default function ChatWindow({
   loadingEarlier,
   historyError,
 }) {
-  const bottomRef = useRef(null);
   const conversationRef = useRef(null);
   const lastMessageRef = useRef(messages[messages.length - 1]);
+  const latestUserRef = useRef(null);
+  const keepNewTurnAtTopRef = useRef(false);
 
   const loadEarlier = async () => {
     const panel = conversationRef.current;
@@ -62,11 +63,30 @@ export default function ChatWindow({
 
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
-    if (lastMessage !== lastMessageRef.current || isLoading) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (lastMessage !== lastMessageRef.current) {
+      if (lastMessage?.role === "user") {
+        keepNewTurnAtTopRef.current = true;
+        latestUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (lastMessage && keepNewTurnAtTopRef.current) {
+        // Keep the new prompt at the top while its answer arrives.
+        keepNewTurnAtTopRef.current = false;
+      } else if (lastMessage) {
+        // Opening a saved conversation should still show its newest response.
+        conversationRef.current?.scrollTo({
+          top: conversationRef.current.scrollHeight,
+          behavior: "smooth",
+        });
+      } else {
+        keepNewTurnAtTopRef.current = false;
+      }
+      lastMessageRef.current = lastMessage;
     }
-    lastMessageRef.current = lastMessage;
-  }, [messages, isLoading]);
+  }, [messages]);
+
+  const latestUserIndex = messages.reduce(
+    (latestIndex, message, index) => message.role === "user" ? index : latestIndex,
+    -1,
+  );
 
   return (
     <div className="conversation-scroll" ref={conversationRef}>
@@ -113,6 +133,7 @@ export default function ChatWindow({
               <MessageBubble
                 key={`${msg.id ?? msg.localId ?? i}-${msg.role}`}
                 message={msg}
+                anchorRef={i === latestUserIndex ? latestUserRef : undefined}
               />
           ))}
           {isLoading && (
@@ -136,7 +157,6 @@ export default function ChatWindow({
           )}
         </div>
       )}
-      <div ref={bottomRef} />
     </div>
   );
 }
