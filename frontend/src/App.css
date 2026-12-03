@@ -781,22 +781,6 @@ button {
 .code-block pre code {
   font: inherit;
 }
-.message-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 13px;
-  color: var(--muted-light);
-  font-size: 10px;
-}
-.message-meta > span:first-child {
-  font-weight: 600;
-  color: var(--muted);
-}
-.message-meta .cache-pill {
-  color: var(--accent) !important;
-}
 .message-tools {
   display: flex;
   gap: 12px;
@@ -1264,9 +1248,6 @@ button {
   }
   .welcome-screen h1 {
     font-size: 36px;
-  }
-  .message-meta {
-    gap: 6px 9px;
   }
   .setting-block {
     align-items: flex-start;

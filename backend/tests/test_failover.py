@@ -14,10 +14,13 @@ def use_temp_db(tmp_path, monkeypatch):
     db_file = tmp_path / "test_failover.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
     monkeypatch.setenv("LLM_API_KEYS", "fake_key_1,fake_key_2")
+    monkeypatch.setenv("GROQ_API_KEYS", " ")
     monkeypatch.setenv("GROQ_API_KEY", " ")
     monkeypatch.setenv("ENABLE_FAILURE_SIMULATION", "true")
     from app.config import get_settings
     get_settings.cache_clear()
+    from app.llm import _disabled_groq_keys
+    _disabled_groq_keys.clear()
     from app.main import _request_times
     _request_times.clear()
 
@@ -136,14 +139,42 @@ async def test_groq_auth_failure_falls_back_to_gemini(client, monkeypatch):
             raise Exception("401 invalid_api_key")
         return good_resp
 
-    with patch("app.llm.litellm.acompletion", side_effect=side_effect):
+    with patch("app.llm.litellm.acompletion", side_effect=side_effect) as completion:
         resp = await client.post(
             "/chat", json={"session_id": "s-9acdc754bc9561b7f8073b7a7a9bcfbdce37cc3613d310ecdd173ef2445c0cb3", "message": "hello"}
+        )
+        followup = await client.post(
+            "/chat", json={"session_id": "s-9acdc754bc9561b7f8073b7a7a9bcfbdce37cc3613d310ecdd173ef2445c0cb3", "message": "follow up"}
         )
 
     assert resp.status_code == 200
     assert resp.json()["metadata"]["key_id"] == "key_1"
     assert resp.json()["metadata"]["model"] == "gemini/gemini-3.8-flash"
+    assert resp.json()["metadata"]["fallback_attempts"] == 1
+    assert followup.status_code == 200
+    assert followup.json()["metadata"]["key_id"] == "key_1"
+    assert sum(call.kwargs.get("api_key") == "fake_groq_key" for call in completion.call_args_list) == 1
+
+
+@pytest.mark.asyncio
+async def test_multiple_groq_keys_fail_over_before_gemini(client, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEYS", "bad_groq_key,good_groq_key")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    good_resp = _mock_response("second Groq key response")
+
+    async def side_effect(**kwargs):
+        if kwargs.get("api_key") == "bad_groq_key":
+            raise Exception("401 invalid_api_key")
+        return good_resp
+
+    with patch("app.llm.litellm.acompletion", side_effect=side_effect):
+        resp = await client.post(
+            "/chat", json={"session_id": "s-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "message": "hello"}
+        )
+
+    assert resp.status_code == 200
+    assert resp.json()["metadata"]["key_id"] == "groq_key_2"
     assert resp.json()["metadata"]["fallback_attempts"] == 1
 
 

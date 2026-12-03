@@ -22,6 +22,9 @@ class AllProvidersUnavailable(Exception):
 
 
 SIMULATABLE_STATUSES = frozenset({429, 500, 502, 503})
+# Invalid credentials are stable across requests. Keep rejected Groq keys out
+# of subsequent failover attempts until the service is restarted/reconfigured.
+_disabled_groq_keys: set[str] = set()
 
 
 def get_key_pool() -> List[Tuple[str, str]]:
@@ -51,6 +54,23 @@ def is_retryable(exc: Exception) -> bool:
         "unauthorized",
     ]
     return any(phrase in msg for phrase in retryable_phrases)
+
+
+def is_authentication_error(exc: Exception) -> bool:
+    """Return True for failures that indicate a credential cannot be used."""
+    msg = str(exc).lower()
+    return any(
+        phrase in msg
+        for phrase in (
+            "401",
+            "403",
+            "api key not valid",
+            "invalid api key",
+            "invalid_api_key",
+            "api_key_invalid",
+            "unauthorized",
+        )
+    )
 
 
 def _parse_simulate_header(header_value: Optional[str]) -> Optional[Dict[str, int]]:
@@ -92,8 +112,10 @@ async def call_with_fallback(
     # Keep provider credentials paired with their own model/provider. Never
     # send a provider's key to another provider's endpoint.
     providers: List[Tuple[str, str, str]] = []
-    if settings.groq_api_key.strip():
-        providers.append(("groq_key_1", settings.groq_model, settings.groq_api_key.strip()))
+    providers.extend(
+        (key_id, settings.groq_model, api_key)
+        for key_id, api_key in settings.groq_key_pool
+    )
     providers.extend(
         (key_id, settings.llm_model, api_key)
         for key_id, api_key in get_key_pool()
@@ -111,6 +133,8 @@ async def call_with_fallback(
     fallback_attempts = 0
 
     for key_id, model, api_key in providers:
+        if key_id in _disabled_groq_keys:
+            continue
         # --- Wildcard simulation: all keys fail ---
         if wildcard_fail:
             fallback_attempts += 1
@@ -139,6 +163,8 @@ async def call_with_fallback(
             return response, key_id, fallback_attempts, model
         except Exception as exc:
             if is_retryable(exc):
+                if key_id.startswith("groq_key_") and is_authentication_error(exc):
+                    _disabled_groq_keys.add(key_id)
                 fallback_attempts += 1
                 last_error = exc
                 continue

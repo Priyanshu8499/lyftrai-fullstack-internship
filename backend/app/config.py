@@ -34,7 +34,9 @@ class Settings(BaseSettings):
     # LiteLLM model name
     llm_model: str = "gemini/gemini-2.0-flash"
 
-    # Optional Groq provider, kept separate from Gemini credentials
+    # Optional Groq credentials, kept separate from Gemini credentials.
+    # GROQ_API_KEY remains supported for existing deployments.
+    groq_api_keys: str = ""
     groq_api_key: str = ""
     groq_model: str = "groq/openai/gpt-oss-20b"
 
@@ -47,9 +49,21 @@ class Settings(BaseSettings):
         return [(f"key_{i + 1}", key) for i, key in enumerate(raw_keys)]
 
     @property
+    def groq_key_pool(self) -> List[tuple[str, str]]:
+        """Return configured Groq keys, with legacy single-key compatibility."""
+        raw_keys = [
+            key.strip()
+            for value in (self.groq_api_keys, self.groq_api_key)
+            for key in value.split(",")
+            if key.strip()
+        ]
+        unique_keys = list(dict.fromkeys(raw_keys))
+        return [(f"groq_key_{i + 1}", key) for i, key in enumerate(unique_keys)]
+
+    @property
     def configured_key_count(self) -> int:
         """Count configured credentials across providers."""
-        return len(self.key_pool) + int(bool(self.groq_api_key.strip()))
+        return len(self.key_pool) + len(self.groq_key_pool)
 
     @property
     def db_path(self) -> str:

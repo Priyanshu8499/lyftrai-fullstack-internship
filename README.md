@@ -15,7 +15,7 @@ Jimmy is a full-stack AI chat application with a LiteLLM gateway, response cachi
 Prerequisites: Docker, Docker Compose, make
 
 1. Clone the repository
-2. Copy `.env.example` to `.env` and configure provider keys. Gemini keys go in `LLM_API_KEYS`; an optional Groq key goes in `GROQ_API_KEY`.
+2. Copy `.env.example` to `.env` and configure provider keys. Gemini keys go in `LLM_API_KEYS`; optional Groq keys go in `GROQ_API_KEYS` (comma-separated). The legacy single-key variable `GROQ_API_KEY` remains supported.
 3. Run:
 ```bash
 make up
@@ -54,7 +54,7 @@ npm run dev
 ## 3. Design decisions: key fallback, caching, SQLite session storage
 
 ### Key Fallback
-The backend keeps each provider key paired with its own model. If `GROQ_API_KEY` is configured, the Groq provider is tried first using `GROQ_MODEL`; Gemini keys from `LLM_API_KEYS` follow using `LLM_MODEL`. A key is never sent to another provider. If a provider returns an invalid-key, 429/quota, or 5xx error, the system tries the next configured credential. `fallback_attempts` reports how many attempts failed before success. Health reports the total configured credential count and requires at least two.
+The backend keeps each provider key paired with its own model. If `GROQ_API_KEYS` (or legacy `GROQ_API_KEY`) is configured, Groq providers are tried first using `GROQ_MODEL`; Gemini keys from `LLM_API_KEYS` follow using `LLM_MODEL`. A key is never sent to another provider. If a provider returns an invalid-key, 429/quota, or 5xx error, the system tries the next configured credential. Rejected Groq credentials are skipped for later requests until restart or reconfiguration. `fallback_attempts` reports how many attempts failed before success. Health reports the total configured credential count and requires at least two.
 
 This is implemented manually (not using LiteLLM's Router) to give precise control over which key succeeded and to properly report `key_id` and `fallback_attempts` in the response metadata. The service health check requires at least two configured keys.
 

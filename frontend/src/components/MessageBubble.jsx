@@ -4,7 +4,7 @@ import { Check, Copy, Sparkles } from "lucide-react";
 const MarkdownContent = lazy(() => import("./MarkdownContent"));
 
 function MessageBubble({ message }) {
-  const { role, content, metadata } = message;
+  const { role, content } = message;
   const [copied, setCopied] = useState(false);
 
   if (role === "user")
@@ -42,30 +42,6 @@ function MessageBubble({ message }) {
             <MarkdownContent content={content} />
           </Suspense>
         </div>
-        {metadata && (
-          <div className="message-meta">
-            <span
-              className={
-                metadata.resolution_source === "LLM_CACHE" ? "cache-pill" : ""
-              }
-              data-testid="meta-source"
-            >
-              {metadata.resolution_source === "LLM_CACHE"
-                ? "Cached"
-                : "Answered"}
-            </span>
-            {metadata.model && <span>{metadata.model}</span>}
-            {Number.isFinite(metadata.latency_ms) && (
-              <span>{metadata.latency_ms} ms</span>
-            )}
-            {Number.isFinite(metadata.input_tokens) &&
-              Number.isFinite(metadata.output_tokens) && (
-                <span>
-                  {metadata.input_tokens} in · {metadata.output_tokens} out
-                </span>
-              )}
-          </div>
-        )}
         <div className="message-tools">
           <button onClick={copyResponse} aria-label="Copy response">
             {copied ? <Check size={14} /> : <Copy size={14} />}
